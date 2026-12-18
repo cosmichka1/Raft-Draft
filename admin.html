@@ -291,6 +291,31 @@ let batchBusy = false;
 function rdKey(title, author) {
 return (String(title || '') + '|' + String(author || '')).toLowerCase().replace(/ё/g, 'е').replace(/[«»"“”„']/g, '').replace(/\s+/g, ' ').trim();
 }
+function rdTitleKey(t) {
+return String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[«»"“”„'.*]/g, '').replace(/\s+/g, ' ').trim();
+}
+// Name parts without order, case, ё, initials' dots and patronymics.
+function rdNameParts(n) {
+return String(n || '').toLowerCase().replace(/ё/g, 'е').replace(/[().,]/g, ' ').split(/\s+/)
+.filter(p => p && !/(вич|вна|ична|чна)$/.test(p)).sort();
+}
+function rdLev(a, b) {
+const d = Array.from({length: a.length + 1}, (_, i) => [i]);
+for (let j = 1; j <= b.length; j++) d[0][j] = j;
+for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+return d[a.length][b.length];
+}
+// "Агнес Келли" = "Келли Агнесс": same parts in any order, one letter of difference allowed in longer parts.
+function rdSameAuthor(a, b) {
+const x = rdNameParts(a), y = rdNameParts(b);
+if (!x.length || x.length !== y.length) return false;
+const used = new Array(y.length).fill(false);
+return x.every(p => {
+const j = y.findIndex((q, k) => !used[k] && (p === q || (p.length > 3 && q.length > 3 && rdLev(p, q) <= 1)));
+if (j < 0) return false; used[j] = true; return true;
+});
+}
 function batchCounts(text) {
 const words = (text.match(/[A-Za-zА-Яа-яЁё0-9]+(?:[-’'][A-Za-zА-Яа-яЁё0-9]+)*/g) || []).length;
 const paras = text.split('\n').filter(p => p.trim()).length;
@@ -316,15 +341,19 @@ list.innerHTML = '<div class="delete-empty">Нет файла contest-batch.json
 document.getElementById('batch-btn').style.display = 'none';
 return;
 }
-const res2 = await fetch(SUPABASE_URL + '/rest/v1/works?select=id,title,author,contest,award', {
+const res2 = await fetch(SUPABASE_URL + '/rest/v1/works?select=id,title,author,author_en,contest,award,published_at,created_at&order=published_at.asc.nullslast,created_at.asc', {
 headers: {'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY}
 });
 const existing = await res2.json();
-const byKey = {};
-existing.forEach(w => { byKey[rdKey(w.title, w.author)] = w; });
 batchItems = items.map((it, i) => {
-const ex = byKey[rdKey(it.title, it.author)];
-return Object.assign({}, it, {_i: i, _existing: ex || null, _done: !!(ex && ex.contest === it.contest && (ex.award || null) === (it.award || null))});
+// The same work already on the site: same title, and the same author or the same contest.
+const ex = existing.find(w => rdTitleKey(w.title) === rdTitleKey(it.title) && (rdSameAuthor(w.author, it.author) || (it.contest && w.contest === it.contest))) || null;
+// An author who has published before keeps the Latin spelling already used on the site.
+const prior = existing.find(w => w !== ex && w.author_en && rdSameAuthor(w.author, it.author)) || null;
+const author = prior ? prior.author : it.author;
+const author_en = prior ? prior.author_en : (it.author_en || rdTranslit(it.author));
+const done = !!(ex && ex.contest === it.contest && (ex.award || null) === (it.award || null) && ex.author === author && (ex.author_en || '') === author_en);
+return Object.assign({}, it, {author, author_en, _i: i, _existing: ex, _prior: prior, _done: done});
 });
 renderBatch();
 }
@@ -344,7 +373,7 @@ if (!batchItems.length) { list.innerHTML = '<div class="delete-empty">Файл �
 list.innerHTML = batchItems.map(it => {
 const c = batchCounts(it.content);
 const status = it._done ? '<span class="batch-badge exists">уже на сайте, с пометкой</span>'
-: it._existing ? '<span class="batch-badge exists">уже на сайте: поставим только пометку</span>'
+: it._existing ? '<span class="batch-badge exists">уже на сайте: обновим пометку и имя, текст не трогаем</span>'
 : '<span class="batch-badge new">новая</span>';
 return `
 <div class="batch-card ${it._done ? 'done' : ''}" id="bc-${it._i}">
@@ -353,12 +382,14 @@ return `
 <div class="batch-title">${rdEsc(it.title)}</div>
 <div class="batch-meta">${it.award ? '<span class="batch-badge award">' + rdEsc(it.award) + '</span>' : ''}${status}</div>
 <div class="batch-meta">${rdEsc(it.author)} · ${rdEsc(it.type)} · ${c.words} слов, ${c.paras} абз. · ${rdEsc(it.contest || '')}</div>
+${it._prior ? '<div class="batch-meta">Автор уже публиковался как «' + rdEsc(it._prior.author) + '»: имя и латиница взяты оттуда</div>' : ''}
+${it._existing && !it._done && it._existing.author !== it.author ? '<div class="batch-meta">Сейчас на сайте подписано «' + rdEsc(it._existing.author) + '»: имя будет исправлено</div>' : ''}
 </div>
 <label class="batch-check"><input type="checkbox" id="bk-${it._i}" ${it._done ? 'disabled' : ''} onchange="document.getElementById('bc-${it._i}').classList.toggle('checked', this.checked)"> Проверено</label>
 </div>
 <div class="batch-row">
-<div><label class="form-label">Автор</label><input id="ba-${it._i}" value="${rdEsc(it.author)}" ${it._existing ? 'disabled' : ''}></div>
-<div><label class="form-label">Автор латиницей</label><input id="bae-${it._i}" value="${rdEsc(it.author_en || rdTranslit(it.author))}" ${it._existing ? 'disabled' : ''}></div>
+<div><label class="form-label">Автор</label><input id="ba-${it._i}" value="${rdEsc(it.author)}"></div>
+<div><label class="form-label">Автор латиницей</label><input id="bae-${it._i}" value="${rdEsc(it.author_en)}"></div>
 <div><label class="form-label">Жанр</label><select id="bg-${it._i}" ${it._existing ? 'disabled' : ''}>${batchGenreOptions(it.genre)}</select></div>
 <div><label class="form-label">Страна</label><select id="bcn-${it._i}" ${it._existing ? 'disabled' : ''}>${batchCountryOptions(it.city)}</select></div>
 </div>
@@ -409,20 +440,22 @@ const H = {'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY, 'C
 const marks = {contest: it.contest || null, contest_en: it.contest_en || null, award: it.award || null, award_en: it.award_en || null};
 try {
 let res;
-if (it._existing) {
-res = await fetch(SUPABASE_URL + '/rest/v1/works?id=eq.' + it._existing.id, {method: 'PATCH', headers: H, body: JSON.stringify(marks)});
-} else {
 const author = document.getElementById('ba-' + it._i).value.trim();
+const authorEn = document.getElementById('bae-' + it._i).value.trim() || rdTranslit(author);
+if (!author) throw new Error('пустое имя автора');
+if (it._existing) {
+res = await fetch(SUPABASE_URL + '/rest/v1/works?id=eq.' + it._existing.id, {method: 'PATCH', headers: H, body: JSON.stringify(Object.assign({author, author_en: authorEn}, marks))});
+} else {
 // Last check right before sending, so a second click never makes a duplicate.
 const chk = await fetch(SUPABASE_URL + '/rest/v1/works?select=id,title,author', {headers: H}).then(r => r.json());
-if (chk.some(w => rdKey(w.title, w.author) === rdKey(it.title, author))) throw new Error('такая работа уже есть на сайте, обнови страницу');
+if (chk.some(w => rdTitleKey(w.title) === rdTitleKey(it.title) && rdSameAuthor(w.author, author))) throw new Error('такая работа уже есть на сайте, обнови страницу');
 const gi = document.getElementById('bg-' + it._i).value;
 const ci = document.getElementById('bcn-' + it._i).value;
 const g = gi === '' ? null : RD_GENRE_LIST[+gi];
 const c = ci === '' ? null : RD_COUNTRY_LIST[+ci];
 const body = Object.assign({
 title: it.title, author,
-author_en: document.getElementById('bae-' + it._i).value.trim() || rdTranslit(author),
+author_en: authorEn,
 city: c ? c[0] : null, city_en: c ? c[1] : null,
 type: it.type, genre: g ? g[0] : null, genre_en: g ? g[1] : null,
 description: it.description || null, description_en: it.description_en || null,
@@ -433,7 +466,7 @@ res = await fetch(SUPABASE_URL + '/rest/v1/works', {method: 'POST', headers: H, 
 }
 if (!res.ok) throw new Error(await res.text());
 ok++;
-batchSetStatus(it._i, it._existing ? 'Пометка поставлена ✓' : 'Опубликовано ✓');
+batchSetStatus(it._i, it._existing ? 'Пометка и имя обновлены ✓' : 'Опубликовано ✓');
 const cb = document.getElementById('bk-' + it._i);
 cb.checked = false; cb.disabled = true;
 document.getElementById('bc-' + it._i).classList.remove('checked');
