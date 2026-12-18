@@ -64,8 +64,9 @@ nav{display:flex;justify-content:space-between;align-items:center;padding:18px 2
 <nav>
 <div class="nav-logo"><a href="index.html"><img src="logo.jpg" alt="Raft & Draft" /></a></div>
 <div class="nav-links">
-<a href="contest.html" class="nav-contest" data-i18n="nav_contest">Конкурс</a>
+<a href="library.html?contest=1" class="nav-contest" data-i18n="nav_contest">Конкурс</a>
 <a href="library.html" id="nav-library" class="active" data-i18n="nav_library">Библиотека</a>
+<a href="authors.html" id="nav-hall" data-i18n="nav_hall">Зал славы</a>
 <a href="guidelines.html" data-i18n="nav_guidelines">Гайдлайны</a>
 <a href="about.html" id="nav-about" data-i18n="nav_about">О журнале</a>
 <a href="#" id="nav-submit-link" target="_blank" class="nav-submit" data-i18n="nav_submit">Подать работу</a>
@@ -88,6 +89,12 @@ nav{display:flex;justify-content:space-between;align-items:center;padding:18px 2
 <button class="filter-btn" data-type-key="Статья" data-filter-val="Статья" onclick="setFilter('type','Статья')">Статья</button>
 <button class="filter-btn" data-type-key="Эссе" data-filter-val="Эссе" onclick="setFilter('type','Эссе')">Эссе</button>
 </div>
+<div class="filter-row">
+<span class="filter-label" data-i18n="lib_filter_contest">Конкурс</span>
+<button class="filter-btn contest-btn active" data-i18n="lib_contest_all" data-contest-val="" onclick="setContest('')">Все работы</button>
+<button class="filter-btn contest-btn" data-i18n="lib_contest_only" data-contest-val="1" onclick="setContest('1')">Конкурсные</button>
+<button class="filter-btn contest-btn" data-i18n="lib_contest_awards" data-contest-val="awards" onclick="setContest('awards')">Победители и финалисты</button>
+</div>
 </div>
 <div id="works-list"><div class="loading" data-i18n="loading">Загрузка...</div></div>
 <div class="subscribe-strip">
@@ -104,7 +111,7 @@ nav{display:flex;justify-content:space-between;align-items:center;padding:18px 2
 <script>
 const SUPABASE_URL = 'https://jklglpxcspykidibuyra.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_q2fsDKFZ_RATNkQ96JuqlQ_XWQTIv0g';
-let filters = {type:''};
+let filters = {type:'', contest: new URLSearchParams(location.search).get('contest') || ''};
 let allWorks = [];
 
 function rdWorkDate(w) {
@@ -122,6 +129,10 @@ render();
 function render() {
 let works = allWorks;
 if (filters.type) works = works.filter(w => w.type === filters.type);
+if (filters.contest) {
+works = works.filter(w => filters.contest === 'awards' ? !!w.award : !!w.contest);
+works = works.slice().sort((a, b) => rdAwardRank(a) - rdAwardRank(b));
+}
 document.getElementById('count').textContent = works.length + ' ' + rdPlural(works.length);
 const list = document.getElementById('works-list');
 if (!works.length) { list.innerHTML = '<div class="loading">' + rdT('lib_empty') + '</div>'; return; }
@@ -132,7 +143,8 @@ list.innerHTML = works.map((w, i) => `
 <div class="card-type">${rdTypeLabel(w.type)}</div>
 <a class="card-title" href="work.html?id=${w.id}">${w.title}</a>
 <div class="card-tags">
-<span class="tag">${rdW(w,'author')}</span>
+${rdBadges(w)}
+${rdAuthorTag(w)}
 ${w.age ? '<span class="tag">' + w.age + rdT('age_suffix') + '</span>' : ''}
 ${w.city ? '<span class="tag">' + rdW(w,'city') + '</span>' : ''}
 ${w.genre ? '<span class="tag genre">' + rdW(w,'genre') + '</span>' : ''}
@@ -150,8 +162,24 @@ ${w.genre ? '<span class="tag genre">' + rdW(w,'genre') + '</span>' : ''}
 
 function setFilter(key, val) {
 filters[key] = val;
-document.querySelectorAll('.filter-btn').forEach(b => {
+document.querySelectorAll('.filter-btn[data-filter-val]').forEach(b => {
 b.classList.toggle('active', b.dataset.filterVal === val);
+});
+render();
+}
+
+// Contest view: winners first (1st, 2nd, 3rd), then finalists, then the other entries;
+// the sort is stable, so inside each group the newest stays on top.
+function rdAwardRank(w) {
+if (!w.award) return 99;
+const m = String(w.award).match(/\d+/);
+return m ? +m[0] : 10;
+}
+
+function setContest(val) {
+filters.contest = val;
+document.querySelectorAll('.contest-btn').forEach(b => {
+b.classList.toggle('active', b.dataset.contestVal === val);
 });
 render();
 }
@@ -168,6 +196,7 @@ btn.dataset.likes = newCount;
 }
 
 rdApplyStatic();
+document.querySelectorAll('.contest-btn').forEach(b => b.classList.toggle('active', b.dataset.contestVal === filters.contest));
 document.querySelectorAll('[data-type-key]').forEach(function(el){
 el.textContent = rdTypeLabel(el.dataset.typeKey);
 });

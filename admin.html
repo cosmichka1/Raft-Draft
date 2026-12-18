@@ -48,6 +48,28 @@ nav{display:flex;justify-content:space-between;align-items:center;padding:18px 2
 .delete-btn:hover{background:#b33;color:#fff;border-color:#b33;}
 .delete-btn.confirming{background:#b33;color:#fff;border-color:#b33;}
 .delete-empty{font-size:13px;color:#aaa;padding:16px 0;}
+.batch-note{font-size:13px;color:#555;line-height:1.6;margin-bottom:16px;}
+.batch-bar{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:16px;}
+.batch-bar .form-group{margin-bottom:0;min-width:180px;}
+.batch-link{font-size:11px;color:#555;background:none;border:none;text-decoration:underline;cursor:pointer;padding:0;}
+.batch-card{border:.5px solid #ddd;padding:14px 16px;margin-bottom:10px;background:#fff;}
+.batch-card.checked{border-color:#2D3561;background:#f7f8fc;}
+.batch-card.done{opacity:.55;}
+.batch-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;}
+.batch-title{font-family:'EB Garamond',serif;font-size:19px;font-weight:700;}
+.batch-meta{font-size:12px;color:#777;margin-top:3px;line-height:1.5;}
+.batch-badge{display:inline-block;font-size:10px;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:12px;margin-right:6px;}
+.batch-badge.award{background:#111;color:#fff;}
+.batch-badge.new{border:.5px solid #2D3561;color:#2D3561;}
+.batch-badge.exists{border:.5px solid #b07d00;color:#b07d00;}
+.batch-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;}
+.batch-row select,.batch-row input{width:100%;border:.5px solid #ddd;padding:7px 10px;font-family:'Inter',sans-serif;font-size:12px;}
+.batch-check{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap;cursor:pointer;}
+.batch-check input{width:16px;height:16px;}
+.batch-preview{display:none;margin-top:12px;border-top:.5px solid #ddd;padding-top:12px;font-family:'EB Garamond',serif;font-size:16px;line-height:1.75;color:#222;max-height:480px;overflow:auto;}
+.batch-preview p{margin-bottom:1em;}
+.batch-status{font-size:12px;margin-top:8px;color:#2D3561;}
+.batch-status.err{color:#b33;}
 </style>
 <script defer src="/_vercel/insights/script.js"></script>
 <script src="i18n.js"></script>
@@ -70,6 +92,19 @@ nav{display:flex;justify-content:space-between;align-items:center;padding:18px 2
 <div class="msg" id="login-msg"></div>
 </div>
 <div id="admin-panel" style="display:none;">
+<div class="admin-wrap">
+<div class="admin-title">Пакетная выкладка</div>
+<div class="batch-note">Работы из файла <b>contest-batch.json</b> в репозитории. Поля уже заполнены. Открой превью, проверь текст, отметь «Проверено» и нажми одну кнопку внизу. Если работа уже есть на сайте, её текст не трогается: ей только ставится пометка конкурса.</div>
+<div class="batch-bar">
+<div class="form-group"><label class="form-label">Дата публикации для всех</label><input type="date" id="b-date" /></div>
+<button class="batch-link" onclick="batchCheckAll(true)">Отметить все</button>
+<button class="batch-link" onclick="batchCheckAll(false)">Снять все</button>
+</div>
+<div id="batch-list"><div class="delete-empty">Загрузка...</div></div>
+<button class="submit-btn" id="batch-btn" onclick="batchPublish()">Опубликовать отмеченные</button>
+<div class="msg" id="batch-msg"></div>
+<div class="divider"></div>
+</div>
 <div class="admin-wrap">
 <div class="admin-title">Добавить работу</div>
 <div class="form-group"><label class="form-label">Название</label><input id="f-title" placeholder="Терпение" /></div>
@@ -145,7 +180,9 @@ if (pwd === ADMIN_PASSWORD) {
 document.getElementById('login-screen').style.display = 'none';
 document.getElementById('admin-panel').style.display = 'block';
 document.getElementById('f-date').value = rdTodayLocal();
+document.getElementById('b-date').value = rdTodayLocal();
 loadWorksForDelete();
+loadBatch();
 } else {
 document.getElementById('login-msg').textContent = 'Неверный пароль.';
 }
@@ -245,6 +282,171 @@ loadWorksForDelete();
 const err = await res.text();
 document.getElementById('delete-msg').textContent = 'Ошибка: ' + err;
 }
+}
+
+// ---------- Batch publishing ----------
+let batchItems = [];
+let batchBusy = false;
+
+function rdKey(title, author) {
+return (String(title || '') + '|' + String(author || '')).toLowerCase().replace(/ё/g, 'е').replace(/[«»"“”„']/g, '').replace(/\s+/g, ' ').trim();
+}
+function batchCounts(text) {
+const words = (text.match(/[A-Za-zА-Яа-яЁё0-9]+(?:[-’'][A-Za-zА-Яа-яЁё0-9]+)*/g) || []).length;
+const paras = text.split('\n').filter(p => p.trim()).length;
+return {words, paras};
+}
+// Ranks the publishing order: ordinary entries first, then finalists, then 3rd, 2nd, 1st,
+// so the winner is the newest work and sits at the top of the library.
+function batchRank(it) {
+const m = String(it.award || '').match(/\d+/);
+if (m) return 100 - +m[0];
+return it.award ? 50 : 0;
+}
+
+async function loadBatch() {
+const list = document.getElementById('batch-list');
+let items = [];
+try {
+const res = await fetch('contest-batch.json?v=' + Date.now());
+if (!res.ok) throw new Error('файл не найден');
+items = await res.json();
+} catch (e) {
+list.innerHTML = '<div class="delete-empty">Нет файла contest-batch.json, выкладывать нечего.</div>';
+document.getElementById('batch-btn').style.display = 'none';
+return;
+}
+const res2 = await fetch(SUPABASE_URL + '/rest/v1/works?select=id,title,author,contest,award', {
+headers: {'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY}
+});
+const existing = await res2.json();
+const byKey = {};
+existing.forEach(w => { byKey[rdKey(w.title, w.author)] = w; });
+batchItems = items.map((it, i) => {
+const ex = byKey[rdKey(it.title, it.author)];
+return Object.assign({}, it, {_i: i, _existing: ex || null, _done: !!(ex && ex.contest === it.contest && (ex.award || null) === (it.award || null))});
+});
+renderBatch();
+}
+
+function batchGenreOptions(current) {
+return '<option value="">Без жанра</option>' + RD_GENRE_LIST.map((g, i) =>
+'<option value="' + i + '"' + (g[0] === current ? ' selected' : '') + '>' + g[0] + ' / ' + g[1] + '</option>').join('');
+}
+function batchCountryOptions(current) {
+return '<option value="">Не указана</option>' + RD_COUNTRY_LIST.map((c, i) =>
+'<option value="' + i + '"' + (c[0] === current ? ' selected' : '') + '>' + c[0] + ' / ' + c[1] + '</option>').join('');
+}
+
+function renderBatch() {
+const list = document.getElementById('batch-list');
+if (!batchItems.length) { list.innerHTML = '<div class="delete-empty">Файл пустой.</div>'; return; }
+list.innerHTML = batchItems.map(it => {
+const c = batchCounts(it.content);
+const status = it._done ? '<span class="batch-badge exists">уже на сайте, с пометкой</span>'
+: it._existing ? '<span class="batch-badge exists">уже на сайте: поставим только пометку</span>'
+: '<span class="batch-badge new">новая</span>';
+return `
+<div class="batch-card ${it._done ? 'done' : ''}" id="bc-${it._i}">
+<div class="batch-head">
+<div>
+<div class="batch-title">${rdEsc(it.title)}</div>
+<div class="batch-meta">${it.award ? '<span class="batch-badge award">' + rdEsc(it.award) + '</span>' : ''}${status}</div>
+<div class="batch-meta">${rdEsc(it.author)} · ${rdEsc(it.type)} · ${c.words} слов, ${c.paras} абз. · ${rdEsc(it.contest || '')}</div>
+</div>
+<label class="batch-check"><input type="checkbox" id="bk-${it._i}" ${it._done ? 'disabled' : ''} onchange="document.getElementById('bc-${it._i}').classList.toggle('checked', this.checked)"> Проверено</label>
+</div>
+<div class="batch-row">
+<div><label class="form-label">Автор</label><input id="ba-${it._i}" value="${rdEsc(it.author)}" ${it._existing ? 'disabled' : ''}></div>
+<div><label class="form-label">Автор латиницей</label><input id="bae-${it._i}" value="${rdEsc(it.author_en || rdTranslit(it.author))}" ${it._existing ? 'disabled' : ''}></div>
+<div><label class="form-label">Жанр</label><select id="bg-${it._i}" ${it._existing ? 'disabled' : ''}>${batchGenreOptions(it.genre)}</select></div>
+<div><label class="form-label">Страна</label><select id="bcn-${it._i}" ${it._existing ? 'disabled' : ''}>${batchCountryOptions(it.city)}</select></div>
+</div>
+<div style="margin-top:10px;"><button class="batch-link" onclick="batchTogglePreview(${it._i})">Превью текста</button></div>
+<div class="batch-preview" id="bp-${it._i}"></div>
+<div class="batch-status" id="bs-${it._i}"></div>
+</div>`;
+}).join('');
+}
+
+function batchTogglePreview(i) {
+const el = document.getElementById('bp-' + i);
+if (el.style.display === 'block') { el.style.display = 'none'; return; }
+if (!el.innerHTML) {
+const it = batchItems.find(x => x._i === i);
+el.innerHTML = it.content.replace(/\r\n/g, '\n').split('\n').filter(p => p.trim())
+.map(p => '<p>' + rdEsc(p).replace(/\*(.+?)\*/g, '<em>$1</em>') + '</p>').join('');
+}
+el.style.display = 'block';
+}
+
+function batchCheckAll(on) {
+batchItems.forEach(it => {
+const cb = document.getElementById('bk-' + it._i);
+if (cb && !cb.disabled) { cb.checked = on; document.getElementById('bc-' + it._i).classList.toggle('checked', on); }
+});
+}
+
+function batchSetStatus(i, text, isErr) {
+const el = document.getElementById('bs-' + i);
+el.textContent = text;
+el.classList.toggle('err', !!isErr);
+}
+
+async function batchPublish() {
+if (batchBusy) return;
+const picked = batchItems.filter(it => { const cb = document.getElementById('bk-' + it._i); return cb && cb.checked && !cb.disabled; });
+const msg = document.getElementById('batch-msg');
+if (!picked.length) { msg.textContent = 'Ничего не отмечено.'; return; }
+batchBusy = true;
+document.getElementById('batch-btn').disabled = true;
+msg.textContent = 'Идёт выкладка: ' + picked.length + '...';
+const date = document.getElementById('b-date').value || rdTodayLocal();
+const order = picked.slice().sort((a, b) => batchRank(a) - batchRank(b));
+let ok = 0, fail = 0;
+for (const it of order) {
+const H = {'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=minimal'};
+const marks = {contest: it.contest || null, contest_en: it.contest_en || null, award: it.award || null, award_en: it.award_en || null};
+try {
+let res;
+if (it._existing) {
+res = await fetch(SUPABASE_URL + '/rest/v1/works?id=eq.' + it._existing.id, {method: 'PATCH', headers: H, body: JSON.stringify(marks)});
+} else {
+const author = document.getElementById('ba-' + it._i).value.trim();
+// Last check right before sending, so a second click never makes a duplicate.
+const chk = await fetch(SUPABASE_URL + '/rest/v1/works?select=id,title,author', {headers: H}).then(r => r.json());
+if (chk.some(w => rdKey(w.title, w.author) === rdKey(it.title, author))) throw new Error('такая работа уже есть на сайте, обнови страницу');
+const gi = document.getElementById('bg-' + it._i).value;
+const ci = document.getElementById('bcn-' + it._i).value;
+const g = gi === '' ? null : RD_GENRE_LIST[+gi];
+const c = ci === '' ? null : RD_COUNTRY_LIST[+ci];
+const body = Object.assign({
+title: it.title, author,
+author_en: document.getElementById('bae-' + it._i).value.trim() || rdTranslit(author),
+city: c ? c[0] : null, city_en: c ? c[1] : null,
+type: it.type, genre: g ? g[0] : null, genre_en: g ? g[1] : null,
+description: it.description || null, description_en: it.description_en || null,
+author_note: it.author_note || null, published_at: date,
+content: it.content, likes: 0
+}, marks);
+res = await fetch(SUPABASE_URL + '/rest/v1/works', {method: 'POST', headers: H, body: JSON.stringify(body)});
+}
+if (!res.ok) throw new Error(await res.text());
+ok++;
+batchSetStatus(it._i, it._existing ? 'Пометка поставлена ✓' : 'Опубликовано ✓');
+const cb = document.getElementById('bk-' + it._i);
+cb.checked = false; cb.disabled = true;
+document.getElementById('bc-' + it._i).classList.remove('checked');
+document.getElementById('bc-' + it._i).classList.add('done');
+} catch (e) {
+fail++;
+batchSetStatus(it._i, 'Ошибка: ' + e.message, true);
+}
+}
+msg.textContent = 'Готово: ' + ok + (fail ? ', с ошибкой: ' + fail + ' (смотри красным на карточках)' : '') + '.';
+batchBusy = false;
+document.getElementById('batch-btn').disabled = false;
+loadWorksForDelete();
 }
 </script>
 </body>

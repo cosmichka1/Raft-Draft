@@ -15,6 +15,29 @@ const RD_TYPE_LABEL = {
 const RD_STR = {
   ru: {
     nav_contest: 'Конкурс',
+    nav_hall: 'Зал славы',
+    lib_filter_contest: 'Конкурс',
+    lib_contest_all: 'Все работы',
+    lib_contest_only: 'Конкурсные',
+    lib_contest_awards: 'Победители и финалисты',
+    hall_title: 'Зал славы',
+    hall_intro: 'Авторы, чьи работы выходили в журнале больше одного раза. Нажмите на имя, чтобы увидеть все их работы.',
+    hall_empty: 'Пока здесь никого нет.',
+    hall_works: 'Работ в журнале',
+    hall_first: 'Первая публикация',
+    hall_last: 'Последняя публикация',
+    hall_freq: 'В среднем',
+    hall_freq_one: 'одна работа',
+    hall_freq_every: 'работа раз в',
+    hall_days: 'дн.',
+    hall_likes: 'Лайков',
+    hall_types: 'Типы',
+    hall_genres: 'Жанры',
+    hall_awards: 'Награды',
+    hall_all_works: 'Все работы автора',
+    hall_back: '← Зал славы',
+    hall_not_found: 'Автор не найден.',
+    title_hall: 'Зал славы — Raft & Draft',
     nav_library: 'Библиотека',
     nav_guidelines: 'Гайдлайны',
     nav_about: 'О журнале',
@@ -97,6 +120,29 @@ const RD_STR = {
   },
   en: {
     nav_contest: 'Contest',
+    nav_hall: 'Hall of Fame',
+    lib_filter_contest: 'Contest',
+    lib_contest_all: 'All entries',
+    lib_contest_only: 'Contest entries',
+    lib_contest_awards: 'Winners & finalists',
+    hall_title: 'Hall of Fame',
+    hall_intro: 'Authors whose work has appeared in the journal more than once. Click a name to see all of their entries.',
+    hall_empty: 'Nobody here yet.',
+    hall_works: 'Entries in the journal',
+    hall_first: 'First published',
+    hall_last: 'Latest',
+    hall_freq: 'On average',
+    hall_freq_one: 'one entry',
+    hall_freq_every: 'one entry every',
+    hall_days: 'days',
+    hall_likes: 'Likes',
+    hall_types: 'Types',
+    hall_genres: 'Genres',
+    hall_awards: 'Awards',
+    hall_all_works: 'All entries by this author',
+    hall_back: '← Hall of Fame',
+    hall_not_found: 'Author not found.',
+    title_hall: 'Hall of Fame — Raft & Draft',
     nav_library: 'Library',
     nav_guidelines: 'Guidelines',
     nav_about: 'About',
@@ -396,3 +442,31 @@ function rdApplyStatic() {
 // Set the page language right away, before the body is drawn, so blocks
 // marked .lang-ru / .lang-en never flash in the wrong language.
 document.documentElement.lang = rdLang();
+
+
+// ---------- Contest badges, author links, Hall of Fame ----------
+// Columns in works: contest / contest_en (which contest the work took part in),
+// award / award_en ("1 место", "Финалист"...). Empty = an ordinary publication.
+function rdEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function rdBadges(w) {
+  var out = '';
+  if (w.award) out += '<span class="tag award">' + rdEsc(rdW(w, 'award')) + '</span>';
+  if (w.contest) out += '<span class="tag contest">' + rdEsc(rdW(w, 'contest')) + '</span>';
+  return out;
+}
+function rdAuthorUrl(name) {
+  return 'authors.html?name=' + encodeURIComponent(name);
+}
+function rdAuthorTag(w) {
+  return '<a class="tag author-link" href="' + rdAuthorUrl(w.author) + '">' + rdEsc(rdW(w, 'author')) + '</a>';
+}
+(function rdSharedStyles() {
+  var css = '.tag.award{background:#111;color:#fff;border-color:#111;}' +
+    '.tag.contest{border-color:#8a6d1d;color:#8a6d1d;}' +
+    'a.tag.author-link{text-decoration:none;}a.tag.author-link:hover{border-color:#111;color:#111;}';
+  var st = document.createElement('style');
+  st.textContent = css;
+  document.head.appendChild(st);
+})();
